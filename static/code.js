@@ -1,3 +1,20 @@
+const DEFAULT_EXAMPLE = "battle";
+
+function getSelectedExample() {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("example") || DEFAULT_EXAMPLE;
+}
+
+function syncExampleSelect() {
+  const select = document.getElementById("example-select");
+  if (!select) {
+    return;
+  }
+  const example = getSelectedExample();
+  const valid = Array.from(select.options, (option) => option.value).includes(example);
+  select.value = valid ? example : DEFAULT_EXAMPLE;
+}
+
 function showError(msg) {
   const el = document.getElementById("error");
   if (el) {
@@ -51,4 +68,5 @@ window.addEventListener("unhandledrejection", (e) => {
   showError("Error: " + (e.reason?.message || e.reason));
 });
 
+syncExampleSelect();
 init().catch((e) => showError("Init error: " + e.message));

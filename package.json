@@ -1,0 +1,15 @@
+{
+  "name": "gowebgpu",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run build && bun scripts/dev.ts",
+    "test": "go test ./common/...",
+    "build": "bun scripts/build.ts",
+    "deploy:dry-run": "bun run build && cf deploy dist --dry-run",
+    "deploy": "bun run build && cf deploy dist"
+  },
+  "devDependencies": {
+    "cf": "^1.4.0"
+  }
+}

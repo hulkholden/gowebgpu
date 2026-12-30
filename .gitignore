@@ -1,4 +1,6 @@
-/bazel-*
+node_modules/
+dist/
+.cloudflare/
 .DS_Store
 *.code-workspace
 notes.txt
