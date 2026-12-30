@@ -2,9 +2,9 @@
 
 ## Project Overview
 
-gowebgpu is an experimental Go + WebAssembly (WASM) + WebGPU application that renders GPU-accelerated particle simulations in the browser. Go code compiles to WASM, which runs in the browser and interfaces with the WebGPU API for GPU compute and rendering.
+gowebgpu is an experimental Go + WebAssembly (WASM) + WebGPU application that renders GPU-accelerated particle simulations in the browser. Go code compiles to WASM, which runs in the browser and interfaces with the WebGPU API for GPU compute and rendering. The site is 100% static and hosted on **Cloudflare Workers Static Assets** at `https://gowebgpu.holden.dev`.
 
-The project contains two example simulations:
+The project contains two example simulations (selectable via `?example=battle` or `?example=boids`, defaulting to `battle`):
 - **battle** — Multi-team space battle with ships and missiles (4000 particles, 7 compute passes)
 - **boids** — Classic boid flocking algorithm (20000 particles, 1 compute pass)
 
@@ -12,9 +12,8 @@ The project contains two example simulations:
 
 ```
 gowebgpu/
-├── main.go                    # HTTP server entry point
-├── client/                    # WASM client code (compiles to client.wasm)
-│   ├── main.go                # WASM entry point, loads WebGPU device
+├── client/                    # WASM client code (compiles to dist/static/client.wasm)
+│   ├── main.go                # WASM entry point, loads WebGPU device and selected example
 │   ├── browser/               # Browser API wrappers (requestAnimationFrame)
 │   ├── engine/                # GPU abstraction layer (buffers, compute passes, shaders)
 │   └── examples/              # Demo applications
@@ -24,61 +23,53 @@ gowebgpu/
 │   ├── math32/                # Float32 math wrappers
 │   ├── vmath/                 # Vector types (V2, V3, V4)
 │   └── wgsltypes/             # Go struct ↔ WGSL type bridge (reflection-based)
-├── static/                    # Embedded static assets (JS, CSS, WASM binary)
-│   └── defs.bzl               # Custom Bazel rules (go_copy_sdk_file, gzip_file)
-└── templates/                 # HTML templates
+├── scripts/                   # Bun build & local dev scripts
+│   ├── build.ts               # Builds static assets + Go WASM into dist/
+│   └── dev.ts                 # Local Bun.serve static server for dist/
+├── static/                    # Static frontend assets (JS, CSS, SVG)
+├── templates/                 # Static index.html source
+├── cloudflare.config.ts       # Cloudflare Workers (`cf` CLI) configuration
+├── package.json               # Bun scripts and `cf` devDependency
+└── .github/workflows/
+    └── deploy.yml             # CI test, dry-run, and Cloudflare deploy workflow
 ```
 
-## Build System
+## Build System & Deployment
 
-**Primary build system: Bazel 9** (bzlmod only, WORKSPACE support removed).
+Uses **Go 1.25** for compiling the WASM client and running Go unit tests, **Bun** for building static assets into `dist/` and running the local dev server, and Cloudflare's **`cf` CLI** (running under Node.js 24, not Wrangler) for deployment.
 
 ### Prerequisites
 
-- **Go 1.21+**
-- **Bazel 9.x** (via [Bazelisk](https://github.com/bazelbuild/bazelisk)) — pinned in `.bazelversion`
-- **gcc** (required by Bazel's CC toolchain)
+- **Go 1.25+**
+- **Bun**
+- **Node.js 24+** (required by `cf` CLI; `cf` does not run on Bun's runtime)
 
 ### Key Commands
 
 ```bash
-# Run the server natively (opens on port 9090 with self-signed HTTPS)
-bazel run :gowebgpu -- --port=9090 --tls
+# Install JS devDependencies (cf CLI)
+bun install
 
-# Build all targets
-bazel build //...
+# Build WASM + static assets and serve locally on http://localhost:8787
+bun run dev
 
-# Run all tests
-bazel test //...
+# Build static assets + WASM into dist/
+bun run build
 
-# Run specific tests
-bazel test //common/wgsltypes:wgsltypes_test
+# Run all Go unit tests
+go test ./common/...
+# (or: bun run test)
 
-# Build Docker image
-bazel build //:gowebgpu_tarball
-docker load --input $(bazel cquery --output=files //:gowebgpu_tarball)
-docker run --rm -p 9090:80 gowebgpu:latest
+# Validate build and Cloudflare Worker config without uploading
+bun run deploy:dry-run
 
-# Regenerate BUILD files after adding/removing Go files
-bazel run :gazelle
-
-# Sync Bazel deps with go.mod
-bazel run :gazelle-update-repos
+# Deploy to Cloudflare Workers Static Assets (https://gowebgpu.holden.dev)
+bun run deploy
 ```
-
-### Build Targets
-
-| Target | Description |
-|--------|-------------|
-| `:gowebgpu` | Native server binary |
-| `:gowebgpu_linux` | Linux AMD64 binary (for container) |
-| `:gowebgpu_tarball` | OCI container image tarball |
-| `//client` | WASM client binary (client.wasm) |
-| `//static` | Embedded static assets library |
 
 ### WASM Compilation
 
-The client package compiles to WASM via Bazel's `go_binary` with `goarch = "wasm"` and `goos = "js"`. The resulting `client.wasm` is copied and gzipped into the `static/` package for embedding. The `wasm_exec.js` runtime shim is extracted from the Go SDK automatically.
+`scripts/build.ts` cleans `dist/`, copies `templates/index.html` and `static/` assets (`code.js`, `style.css`, `github-mark.svg`), compiles `./client` with `GOOS=js GOARCH=wasm go build -o dist/static/client.wasm ./client`, and copies `wasm_exec.js` from `$(go env GOROOT)/lib/wasm/wasm_exec.js` (with fallback to `misc/wasm/wasm_exec.js`). Cloudflare Workers Static Assets serves `.wasm` with `application/wasm` and edge gzip/brotli compression automatically.
 
 ## Dependencies
 
@@ -88,6 +79,7 @@ The client package compiles to WASM via Bazel's `go_binary` with `goarch = "wasm
 | `github.com/mokiat/gog` | Go utilities (`opt` package for option types) |
 | `github.com/mroth/weightedrand/v2` | Weighted random selection (particle spawning) |
 | `github.com/google/go-cmp` | Test comparison utilities |
+| `cf` (npm devDependency) | Cloudflare CLI for Workers Static Assets deployment |
 
 The `go.mod` contains a `replace` directive pointing `mokiat/wasmgpu` to a custom fork.
 
@@ -95,17 +87,17 @@ The `go.mod` contains a `replace` directive pointing `mokiat/wasmgpu` to a custo
 
 - Tests use Go's standard `testing` package with `go-cmp` for diff assertions.
 - Test files live alongside source files (e.g., `struct_test.go` next to `struct.go`).
-- Run tests via `bazel test //...` (not `go test`).
+- Run tests via `go test ./common/...` (or `bun run test`).
 - Currently, tests exist in `common/math32/`, `common/vmath/`, and `common/wgsltypes/`.
 
 ## Code Conventions
 
 ### Go Style
-- Go 1.21 with generics used heavily for type-safe GPU buffers (`GPUBuffer[T]`, `DebugBuffer[T]`).
+- Go 1.25 with generics used heavily for type-safe GPU buffers (`GPUBuffer[T]`, `DebugBuffer[T]`).
 - Unexported struct fields (lowercase) are standard — the structs map directly to GPU buffer layouts where field ordering and alignment matter.
 - Functional options pattern for buffer configuration (`WithVertexUsage()`, `WithCopySrcUsage()`).
 - `Must*` prefix for functions that panic on error (e.g., `MustRegisterStruct`).
-- `//go:embed` for shader code and static assets.
+- `//go:embed` for WGSL shader files.
 - No explicit error wrapping style; errors use `fmt.Errorf` with `%v`.
 
 ### WGSL Shaders
@@ -129,15 +121,16 @@ The `go.mod` contains a `replace` directive pointing `mokiat/wasmgpu` to a custo
 
 ## CI/CD
 
-Google Cloud Build pipeline (`cloudbuild.yaml`):
-1. Bazel builds the OCI tarball
-2. Docker loads and tags the image
-3. Pushes to Google Artifact Registry
+GitHub Actions workflow (`.github/workflows/deploy.yml`):
+1. Runs `go test ./common/...`
+2. Builds static assets and WASM via `bun run build`
+3. Runs `npx cf deploy dist --dry-run` on pull requests and pushes
+4. Deploys to Cloudflare Workers (`npx cf deploy dist`) on pushes to `main` or manual `workflow_dispatch`
+
+When interacting with Cloudflare, use the `cf` CLI (not Wrangler).
 
 ## Key Implementation Details
 
-- The server embeds all static assets and templates into the binary using `embed.FS`.
-- The WASM binary is served gzip-compressed; the server has middleware to handle `Accept-Encoding: gzip`.
-- Client WASM waits for JavaScript to initialize WebGPU context before proceeding (`waitForExports` polling loop).
+- The frontend is completely static: `templates/index.html` lists the example options statically, and `static/code.js` syncs `#example-select` from `URLSearchParams` (`?example=`, defaulting to `battle`).
+- Client WASM waits for JavaScript to initialize WebGPU context before proceeding (`waitForExports` polling loop), then calls `window.getExample()` to select which simulation to run (`battle` by default).
 - GPU buffer data is shared between Go and WGSL by ensuring identical memory layouts — `wgsltypes` validates field alignment against WGSL requirements at struct registration time.
-- The `client/main.go` currently hardcodes running the `battle` example.

@@ -1,24 +1,40 @@
 # gowebgpu
-An experiment with Go + WASM + WebGPU
+
+An experiment with Go + WASM + WebGPU, hosted on Cloudflare Workers Static Assets at https://gowebgpu.holden.dev.
 
 ## Prerequisites
 
-- **Go 1.21+**
-- **Bazel 9.x** (via [Bazelisk](https://github.com/bazelbuild/bazelisk))
-- **gcc** (required by Bazel's CC toolchain)
+- **Go 1.25+**
+- **Bun**
+- **Node.js 24+** (required by Cloudflare's `cf` CLI)
 
-## Local Testing
-
-Natively:
+## Local Development
 
 ```bash
-bazel run :gowebgpu -- --port=9090 --tls
+bun install
+bun run dev
 ```
 
-With docker:
+This compiles `client/` to WebAssembly (`dist/static/client.wasm`), copies `wasm_exec.js` and static assets into `dist/`, and serves `dist/` at `http://localhost:8787` (WebGPU works over plain HTTP on `localhost`).
+
+## Testing & Building
 
 ```bash
-bazel build //:gowebgpu_tarball
-docker load --input $(bazel cquery --output=files //:gowebgpu_tarball)
-docker run --rm -p 9090:80 gowebgpu:latest
+# Run Go unit tests
+go test ./common/...
+
+# Build static assets + WASM into dist/
+bun run build
+```
+
+## Deployment
+
+Deployed to Cloudflare Workers Static Assets using the `cf` CLI (`cloudflare.config.ts`) and GitHub Actions (`.github/workflows/deploy.yml`):
+
+```bash
+# Validate build and Cloudflare Worker config without uploading
+bun run deploy:dry-run
+
+# Deploy to https://gowebgpu.holden.dev
+bun run deploy
 ```
